@@ -18395,29 +18395,59 @@ end
 return { Page = v120, Grid = v121 }
 end
 
-local function KiciaQueueTeleport()
-    local qf = K.fn("queue_on_teleport") or K.fn("queueonteleport")
-    if type(qf) ~= "function" then return end
-    local best, bestLen = nil, -1
-    for level = 0, 40 do
-        local ok, info = pcall(debug.getinfo, level, "S")
-        if not ok or type(info) ~= "table" then break end
-        local s = info.source or info.short_src or ""
-        if type(s) == "string" and s:sub(1, 1) == "@" then
-            local ok2, content = pcall(readfile, s:sub(2))
-            if ok2 and type(content) == "string" and #content > bestLen then
-                best, bestLen = content, #content
-            end
+-- Re-run in a fresh server by fetching this script's published entry point.
+-- The original executor source/debug stack is not available after teleport.
+local function fn40(arg, arg2, arg3)
+local marker = "kiciarebuild/rerun_after_teleport.txt"
+local url = "https://raw.githubusercontent.com/raoyuvraj102-star/swiftnoob/refs/heads/main/.lua"
+local read = K.fn("readfile")
+local write = K.fn("writefile")
+local synApi = getgenv().syn
+local queue = K.fn("queue_on_teleport") or K.fn("queueonteleport")
+    or (type(synApi) == "table" and synApi.queue_on_teleport)
+local queued = false
+
+local function setQueueEnabled(enabled)
+    if not write then
+        if enabled then warn("[Kicia] Re-run After Teleport requires writefile") end
+        return
+    end
+
+    local ok, err = pcall(write, marker, enabled and "1" or "0")
+    if not ok then
+        warn("[Kicia] Could not save teleport setting: " .. tostring(err))
+        return
+    end
+
+    if enabled and not queued then
+        if not read or type(queue) ~= "function" then
+            warn("[Kicia] Re-run After Teleport requires queue_on_teleport and readfile")
+            return
+        end
+
+        local payload = string.format([[if not game:IsLoaded() then game.Loaded:Wait() end
+task.wait(1.2)
+local read = getgenv().readfile or readfile
+local ok, enabled = pcall(read, %q)
+if ok and enabled == "1" then
+    local loaded, err = pcall(function() loadstring(game:HttpGet(%q))() end)
+    if not loaded then warn("[Kicia] Teleport reload failed: " .. tostring(err)) end
+end]], marker, url)
+
+        local queuedOk, queueErr = pcall(queue, payload)
+        if queuedOk then
+            queued = true
+        else
+            warn("[Kicia] Could not queue teleport reload: " .. tostring(queueErr))
         end
     end
-    if best ~= nil then pcall(qf, best) end
 end
 
-local function fn40(arg, arg2, arg3)
 local t = arg:AddToggle({ Label = "Re-run After Teleport", Config = arg3 })
-pcall(function() t:OnChanged(function(v) if v then KiciaQueueTeleport() end end) end)
-pcall(function()
-if arg2:GetConfig():Get(arg3) then KiciaQueueTeleport() end
+t:OnChanged(setQueueEnabled)
+setQueueEnabled(t.Value == true)
+K.onUnload(function()
+    if write then pcall(write, marker, "0") end
 end)
 local stateData = arg2:GetStateData()
 
